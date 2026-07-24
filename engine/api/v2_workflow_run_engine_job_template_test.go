@@ -66,7 +66,7 @@ func TestWorkflowTrigger_JobTemplateInsideTemplate(t *testing.T) {
 	require.NoError(t, rbac.Insert(context.TODO(), db, &rb))
 
 	vcsServer := assets.InsertTestVCSProject(t, db, proj.ID, "github", "github")
-	repo := assets.InsertTestProjectRepository(t, db, proj.Key, vcsServer.ID, sdk.RandomString(10))
+	repo := assets.InsertTestProjectRepository(t, db, proj.Key, vcsServer.ID, "my/"+sdk.RandomString(8))
 
 	// Create template
 	e := sdk.Entity{
@@ -97,7 +97,7 @@ spec: |-
 		Ref:                 "refs/heads/master",
 		ProjectRepositoryID: repo.ID,
 		UserID:              &admin.ID,
-		Data: `name: mytemplate
+		Data: `name: myJobTemplate
 spec: |-
   jobs:
     it:
@@ -166,10 +166,13 @@ spec: |-
 	_, has = wrAfter1.WorkflowData.Workflow.Jobs["deploy"]
 	require.True(t, has)
 
-	// Empty jobs carry no provenance, the nested reference keeps its own from
+	// Empty jobs carry no provenance, the nested reference is rewritten with the
+	// nested template's complete name
 	require.Empty(t, wrAfter1.WorkflowData.Workflow.Jobs["build"].From)
 	require.Empty(t, wrAfter1.WorkflowData.Workflow.Jobs["test"].From)
-	require.Equal(t, ".cds/workflow-templates/mytmpl2.yml", wrAfter1.WorkflowData.Workflow.Jobs["deploy"].From)
+	require.Equal(t,
+		fmt.Sprintf("%s/%s/%s/myJobTemplate@refs/heads/master", proj.Key, vcsServer.Name, repo.Name),
+		wrAfter1.WorkflowData.Workflow.Jobs["deploy"].From)
 
 	rjs, err := workflow_v2.LoadRunJobsByRunID(context.TODO(), db, wr.ID, wr.RunAttempt)
 	require.NoError(t, err)
@@ -264,7 +267,7 @@ func TestWorkflowTrigger_JobTemplateDuplicateJob(t *testing.T) {
 	require.NoError(t, rbac.Insert(context.TODO(), db, &rb))
 
 	vcsServer := assets.InsertTestVCSProject(t, db, proj.ID, "github", "github")
-	repo := assets.InsertTestProjectRepository(t, db, proj.Key, vcsServer.ID, sdk.RandomString(10))
+	repo := assets.InsertTestProjectRepository(t, db, proj.Key, vcsServer.ID, "my/"+sdk.RandomString(8))
 
 	// Create template
 	e := sdk.Entity{
@@ -295,7 +298,7 @@ spec: |-
 		Ref:                 "refs/heads/master",
 		ProjectRepositoryID: repo.ID,
 		UserID:              &admin.ID,
-		Data: `name: mytemplate
+		Data: `name: myJobTemplate
 spec: |-
   jobs:
     it:
@@ -448,7 +451,7 @@ spec: |-
 		Ref:                 "refs/heads/master",
 		ProjectRepositoryID: repo.ID,
 		UserID:              &admin.ID,
-		Data: `name: mytemplate
+		Data: `name: myJobTemplate
 spec: |-
   jobs:
     it:
@@ -587,6 +590,22 @@ spec: |-
       from: .cds/workflow-templates/mytmpl2.yml`,
 	}
 	require.NoError(t, entity.Insert(ctx, db, &e))
+
+	eTmpl2 := sdk.Entity{
+		ProjectKey:          proj.Key,
+		Type:                sdk.EntityTypeWorkflowTemplate,
+		FilePath:            ".cds/workflow-templates/mytmpl2.yml",
+		Name:                "myJobTemplate",
+		Commit:              "123456789",
+		Ref:                 "refs/heads/master",
+		ProjectRepositoryID: repo.ID,
+		UserID:              &admin.ID,
+		Data: `name: myJobTemplate
+spec: |-
+  jobs:
+    it:`,
+	}
+	require.NoError(t, entity.Insert(ctx, db, &eTmpl2))
 
 	wr := sdk.V2WorkflowRun{
 		ProjectKey:   proj.Key,
